@@ -60,12 +60,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: OppoConfigEntry):
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_hass_stop)
     )
 
-    async def setup_platforms():
-        """Forward platforms first (so entities subscribe), then open the connection."""
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        await controller.async_start()
+    # Forward platforms first, so entities subscribe before the connection opens.
+    # This has to be awaited: Home Assistant 2026.11 and later raise if setup
+    # finishes first.
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    hass.async_create_task(setup_platforms())
+    # Connect in the background, so a player that's off or unreachable can't
+    # hold up or fail the entry's setup.
+    hass.async_create_task(controller.async_start())
 
     return True
 
