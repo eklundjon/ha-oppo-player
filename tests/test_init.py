@@ -94,9 +94,8 @@ async def test_musicbrainz_user_agent_names_this_integration(hass, config_entry)
 async def test_url_only_entry_creates_entities(hass):
     """Entries made by the connection menu store only a URL (no host key); both
     platforms must still set up."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
     from custom_components.oppo_player.const import DOMAIN
+    from tests.ha_compat import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN, title="OPPO", data={"url": "socket://192.168.1.50:23", "baudrate": 9600}

@@ -1,0 +1,19 @@
+# The Home Assistant version CI's "HA latest" job tests against.
+#
+# pytest-homeassistant is published from home-assistant/core and versioned with
+# it: pytest-homeassistant==X requires homeassistant==X, so pinning it pins HA.
+# This lives in its own file, rather than in .github/workflows/test.yaml, so
+# Dependabot bumps it with each Home Assistant release (see dependabot.yml); the
+# bump PR is where a new release first gets tested.
+#
+# The 2025.2 minimum job can't use this package (nothing that old exists, and it
+# needs a newer Python), so it stays on the last-generation package,
+# pytest-homeassistant-custom-component, pinned in test.yaml out of Dependabot's
+# reach. The tests import from either one through tests/ha_compat.py.
+#
+# pytest-homeassistant's Python floor moves with Home Assistant's (3.14.2 as of
+# 2026.12). When it rises, raise the "HA latest" job's Python (the shared
+# workflow's latest-python input) and .python-version together. Dependabot
+# resolves with .python-version, so it won't propose a release that needs a
+# newer Python than that file says.
+pytest-homeassistant==2026.12.4

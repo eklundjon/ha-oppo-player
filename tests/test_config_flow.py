@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.oppo_player.config_flow import (
     _async_esphome_supported,
@@ -23,6 +22,7 @@ from custom_components.oppo_player.controller import entry_url
 from custom_components.oppo_player.exceptions import HaCannotConnect
 from custom_components.oppo_player.models import OppoModel
 from tests.conftest import ENTRY_DATA, MOCK_HOST, MOCK_PORT
+from tests.ha_compat import MockConfigEntry
 
 _MENU = {"socket", "rfc2217", "esphome", "serial"}
 
