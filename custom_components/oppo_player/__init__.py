@@ -65,9 +65,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: OppoConfigEntry):
     # finishes first.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    # Connect in the background, so a player that's off or unreachable can't
+    # This only starts connecting, so a player that's off or unreachable can't
     # hold up or fail the entry's setup.
-    hass.async_create_task(controller.async_start())
+    await controller.async_start()
 
     return True
 

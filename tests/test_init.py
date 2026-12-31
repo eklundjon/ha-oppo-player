@@ -7,9 +7,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE
 
 from custom_components.oppo_player.controller import OppoController
-from tests.test_connection import FakeTransport
+from tests.test_connection import FakeTransport, _wait_for
 
 
 def _patches(transport):
@@ -72,6 +73,82 @@ async def test_setup_waits_for_entities_but_not_the_connection(hass, config_entr
 
         assert await hass.config_entries.async_unload(config_entry.entry_id)
         await hass.async_block_till_done()
+
+
+def _entity_states(hass):
+    return {
+        state.domain: state.state
+        for state in hass.states.async_all()
+        if state.domain in ("media_player", "remote")
+    }
+
+
+UNAVAILABLE = {"media_player": STATE_UNAVAILABLE, "remote": STATE_UNAVAILABLE}
+
+
+async def test_player_off_at_setup_connects_later(hass, config_entry):
+    transport = FakeTransport()
+    transport.refusals = 1000
+    p1, p2 = _patches(transport)
+    with p1, p2, patch(
+        "custom_components.oppo_player.connection.RECONNECT_DELAY", 0.01
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert config_entry.state is ConfigEntryState.LOADED
+        await _wait_for(lambda: transport.attempts >= 3)
+        assert _entity_states(hass) == UNAVAILABLE
+
+        transport.refusals = 0  # the player is switched on
+        await _wait_for(
+            lambda: transport.pairs and b"#SVM 3" in bytes(transport.writer.buffer)
+        )
+        assert b"#QPW" in bytes(transport.writer.buffer)
+
+        # Entities are wired: a pushed power-on reaches both of them.
+        transport.reader.feed_line("@UPW 1")
+        await _wait_for(lambda: _entity_states(hass)["remote"] == "on")
+        assert _entity_states(hass)["media_player"] != STATE_UNAVAILABLE
+
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert transport.connect_count == 1
+    assert transport.writer.is_closing()
+
+
+async def test_unload_while_still_retrying(hass, config_entry):
+    transport = FakeTransport()
+    transport.refusals = 1000
+    p1, p2 = _patches(transport)
+    with p1, p2, patch(
+        "custom_components.oppo_player.connection.RECONNECT_DELAY", 0.01
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await _wait_for(lambda: transport.attempts >= 2)
+
+        async with asyncio.timeout(1):
+            assert await hass.config_entries.async_unload(config_entry.entry_id)
+        assert config_entry.state is ConfigEntryState.NOT_LOADED
+        attempts = transport.attempts
+        await asyncio.sleep(0.05)
+        assert transport.attempts == attempts
+
+
+async def test_home_assistant_stop_while_still_retrying(hass, config_entry):
+    transport = FakeTransport()
+    transport.refusals = 1000
+    p1, p2 = _patches(transport)
+    with p1, p2, patch(
+        "custom_components.oppo_player.connection.RECONNECT_DELAY", 0.01
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await _wait_for(lambda: transport.attempts >= 2)
+
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        attempts = transport.attempts
+        await asyncio.sleep(0.05)
+        assert transport.attempts == attempts
 
 
 async def test_musicbrainz_user_agent_names_this_integration(hass, config_entry):
