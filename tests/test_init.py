@@ -1,9 +1,12 @@
 """Setup/unload wiring: the config entry runs on an OppoController."""
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from unittest.mock import patch
+
+from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.oppo_player.controller import OppoController
 from tests.test_connection import FakeTransport
@@ -42,6 +45,35 @@ async def test_setup_wires_controller_and_entities(hass, config_entry):
     assert transport.writer.is_closing()
 
 
+async def test_setup_waits_for_entities_but_not_the_connection(hass, config_entry):
+    """Entities exist as soon as setup returns, even while the player isn't
+    answering. HA 2026.11+ raises if the platforms are still loading by then."""
+    transport = FakeTransport()
+    answer = asyncio.Event()
+
+    async def slow_open(url=None, baudrate=None):
+        await answer.wait()
+        return await transport.open(url, baudrate)
+
+    p1, p2 = _patches(transport)
+    with p1 as open_connection, p2:
+        open_connection.side_effect = slow_open
+        async with asyncio.timeout(5):
+            assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+        assert config_entry.state is ConfigEntryState.LOADED
+        domains = {state.domain for state in hass.states.async_all()}
+        assert {"media_player", "remote"} <= domains
+        assert transport.connect_count == 0
+
+        answer.set()
+        await hass.async_block_till_done()
+        assert transport.connect_count == 1
+
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+
 async def test_musicbrainz_user_agent_names_this_integration(hass, config_entry):
     transport = FakeTransport()
     p1, p2 = _patches(transport)
@@ -62,9 +94,8 @@ async def test_musicbrainz_user_agent_names_this_integration(hass, config_entry)
 async def test_url_only_entry_creates_entities(hass):
     """Entries made by the connection menu store only a URL (no host key); both
     platforms must still set up."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
     from custom_components.oppo_player.const import DOMAIN
+    from tests.ha_compat import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN, title="OPPO", data={"url": "socket://192.168.1.50:23", "baudrate": 9600}

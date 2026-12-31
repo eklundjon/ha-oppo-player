@@ -225,7 +225,7 @@ Each step is a reviewable PR that keeps `master` shippable.
 | Risk | Mitigation |
 |------|------------|
 | Big refactor with limited hardware time | Fake-transport tests + behavior-preserving IP-first swap; hardware-test at step 2 before adding transports |
-| New dependency (`serialx`) just after removing one | Small, purpose-built, already shipped in `anthemav_serial`; pinned + mirrored in `requirements.test.txt` |
+| New dependency (`serialx`) just after removing one | Small, purpose-built, already shipped in `anthemav_serial`; pinned + mirrored in `requirements_test.txt` |
 | Verbose-push state model differs subtly from today | Keep `OppoDevice` as-is; only its feeder changes; assert parity against `0.2.0` behavior |
 | Existing entries break on upgrade | `socket://{host}:{port}` migration on load; `unique_id` unchanged |
 

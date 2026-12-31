@@ -1,0 +1,43 @@
+# Test dependencies for the Oppo UDP-20x integration.
+#
+# The Home Assistant test package is NOT listed here: each job installs its own,
+# and it pins the exact Home Assistant version. "HA latest" uses
+# pytest-homeassistant from requirements_ha_latest.txt. The 2025.2 minimum uses
+# pytest-homeassistant-custom-component, pinned as min-phacc in
+# .github/workflows/test.yaml. Listing either one here would make pip replace
+# the job's Home Assistant with that package's (and exit 0 while doing it).
+# Never install both into one environment.
+#
+# Latest (Python 3.14.2 or newer):
+#
+#     uv venv --python 3.14 .venv-test
+#     uv pip install --python .venv-test/bin/python \
+#         -r requirements_ha_latest.txt -r requirements_test.txt
+#     .venv-test/bin/python -m pytest
+#
+# Minimum (Python 3.13), with <min-phacc> copied from test.yaml:
+#
+#     uv venv --python 3.13 .venv-min
+#     uv pip install --python .venv-min/bin/python \
+#         "<min-phacc>" -r requirements_test.txt
+#     .venv-min/bin/python -m pytest
+#
+pytest-cov
+
+# Linter — pinned so local and CI agree. CI's lint job installs this exact pin
+# by reading it out of this file rather than repeating the version, so the two
+# cannot drift, and a Dependabot bump updates CI in the same PR.
+ruff==0.17.8
+
+# The integration's runtime requirements, mirrored from manifest.json so the
+# test environment can import the package. The oppoudpsdk itself is vendored
+# in-tree (no PyPI dependency); only its own dep (magicattr), the integration's
+# musicbrainz client, and the Phase 4 transport library (serialx) are needed.
+#
+# serialx is pinned to the low end of the manifest's range so tests exercise the
+# floor we ship; the manifest is the source of truth (raise it there first, then
+# mirror). Dependabot is told to ignore routine bumps of this pin for that
+# reason (see .github/dependabot.yml).
+magicattr==0.1.5
+musicbrainzngs==0.7.1
+serialx==1.7.3

@@ -15,7 +15,6 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.oppo_player.const import (
     CONF_LEGACY_ENTRY_ID,
@@ -23,6 +22,7 @@ from custom_components.oppo_player.const import (
     LEGACY_DOMAIN,
 )
 from tests.conftest import ENTRY_DATA, MOCK_HOST, MOCK_PORT
+from tests.ha_compat import MockConfigEntry
 from tests.test_connection import FakeTransport
 from tests.test_init import _patches
 

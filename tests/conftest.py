@@ -75,7 +75,7 @@ def mock_manager(mock_device):
 @pytest.fixture
 def config_entry(hass):
     """A MockConfigEntry added to hass."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_compat import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN,

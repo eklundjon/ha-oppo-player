@@ -1,5 +1,10 @@
 name: Test
 
+# ruff, then pytest against Home Assistant 2025.2 (hacs.json's minimum) and the
+# latest (requirements_ha_latest.txt). The jobs live in eklundjon/ha-workflows.
+# Checks report as "test / ruff", "test / HA 2025.2 (minimum)" and
+# "test / HA latest".
+
 on:
   # Scoped to master: `pull_request` already covers PR branches, and an
   # unfiltered `push` would run every workflow twice per PR push.
@@ -8,69 +13,12 @@ on:
   pull_request:
 
 jobs:
-  lint:
-    name: ruff
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      # Install the exact ruff pinned in requirements.test.txt rather than
-      # repeating the version here, so local and CI cannot drift and a
-      # Dependabot bump updates CI in the same PR.
-      - name: Install ruff (version from requirements.test.txt)
-        run: |
-          pin=$(grep -E '^ruff==' requirements.test.txt)
-          if [ -z "$pin" ]; then
-            echo "No pinned 'ruff==' line found in requirements.test.txt" >&2
-            exit 1
-          fi
-          echo "Installing $pin"
-          pip install "$pin"
-      # The vendored SDK is excluded via pyproject's extend-exclude.
-      - run: ruff check custom_components tests
-
-  pytest:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Each PHACC release pins one exact Home Assistant version, so pinning
-          # PHACC pins HA. The Python version is part of the pin: HA moved to
-          # 3.14 in 2026.3 and PHACC followed, so testing current HA needs 3.14.
-          #
-          # The minimum job must match the floor declared in hacs.json, so the
-          # oldest version we let HACS install is one we actually test. Raise
-          # both together. (The job name is a required check in branch
-          # protection, so renaming it means updating the protection rule too.)
-          - name: "HA 2025.2 (minimum)"
-            phacc: "0.13.215"   # Home Assistant 2025.2.5 (needs Python >=3.13)
-            python: "3.13"
-          - name: "HA latest"
-            phacc: "0.13.367"   # Home Assistant 2026.9.4 (needs Python >=3.14)
-            python: "3.14"
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-
-      - name: Install test dependencies
-        run: |
-          # Pin PHACC (and therefore HA) first; requirements.test then adds the
-          # integration's own deps without upgrading it.
-          pip install "pytest-homeassistant-custom-component==${{ matrix.phacc }}"
-          pip install -r requirements.test.txt
-
-      - name: Run tests
-        # Coverage of our own code (the vendored SDK is omitted — see setup.cfg).
-        # The floor is a starting point; ratchet it up as the suite grows rather
-        # than letting coverage drift down to meet it.
-        run: >-
-          pytest -q --cov=custom_components.oppo_player
-          --cov-report=term-missing --cov-fail-under=75
+  test:
+    uses: eklundjon/ha-workflows/.github/workflows/test.yml@v1.1.1
+    with:
+      # Our own code only; the vendored SDK is omitted (see setup.cfg). Ratchet
+      # the floor up as the suite grows rather than letting coverage drift down.
+      coverage: 75
+      min-name: "HA 2025.2 (minimum)"
+      min-python: "3.13"
+      min-phacc: "pytest-homeassistant-custom-component==0.13.215"   # HA 2025.2.5

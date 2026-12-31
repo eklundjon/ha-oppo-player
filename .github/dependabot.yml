@@ -15,11 +15,17 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Python test dependencies (requirements.test.txt).
+  # Python test dependencies: requirements_test.txt and requirements_ha_latest.txt.
+  # In practice this bumps two pins: ruff (the shared lint job reads it straight
+  # out of requirements_test.txt) and pytest-homeassistant in
+  # requirements_ha_latest.txt, which moves CI's "HA latest" job to each new
+  # Home Assistant release. That one gets its own group so a Home Assistant bump
+  # that breaks something doesn't hold up ruff. The pattern is the exact name: a
+  # wildcard would also match pytest-homeassistant-custom-component, which only
+  # the minimum job uses, pinned in test.yaml.
   #
-  # PHACC is unpinned there (pinned per-job in test.yaml instead), so the useful
-  # target here is the ruff pin — which the lint job reads straight out of
-  # requirements.test.txt, so a bump updates CI in the same PR.
+  # Dependabot resolves with the Python in .python-version. Keep that file at the
+  # "HA latest" job's Python.
   - package-ecosystem: pip
     directory: "/"
     schedule:
@@ -28,6 +34,8 @@ updates:
     commit-message:
       prefix: chore
     groups:
+      home-assistant:
+        patterns: ["pytest-homeassistant"]
       python:
         patterns: ["*"]
     ignore:

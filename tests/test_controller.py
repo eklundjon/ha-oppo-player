@@ -27,7 +27,7 @@ def test_entry_url_migrates_host_port(config_entry):
 
 
 def test_entry_url_prefers_stored_url(hass):
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_compat import MockConfigEntry
 
     entry = MockConfigEntry(
         domain="oppo_player", data={**ENTRY_DATA, "url": "rfc2217://gw:5000"}
