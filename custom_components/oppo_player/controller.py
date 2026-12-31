@@ -98,7 +98,7 @@ class OppoController:
         self._conn.set_handlers(
             on_message=self._on_line,
             on_connection_lost=self._on_lost,
-            on_connection_restored=self._on_restored,
+            on_connection_restored=self._on_connected,
         )
         self._event_handlers: dict[str, list[Callable]] = defaultdict(list)
         # OppoDevice binds its handlers onto us during construction, so the
@@ -106,6 +106,7 @@ class OppoController:
         self._device = OppoDevice(self)
         self._msg_queue: asyncio.Queue[str] = asyncio.Queue()
         self._msg_task: asyncio.Task | None = None
+        self._connected_task: asyncio.Task | None = None
         # Discovery-provided exact model (203 vs 205); wired in attach_discovery.
         self._discovery: OppoDiscovery | None = None
         self._host_ip: str | None = None
@@ -206,28 +207,33 @@ class OppoController:
     # ── lifecycle ──────────────────────────────────────────────────────────────
 
     async def async_start(self) -> None:
-        """Connect, wire entities, and pull an initial state snapshot."""
+        """Wire entities and start connecting, without waiting for the player.
+
+        _on_connected does the rest once the player answers, whether that's
+        right away or after any number of retries.
+        """
         self._msg_task = self._hass.loop.create_task(self._process_messages())
-        await self._conn.start()
         # Entities bind their EVENT_DEVICE_STATE_UPDATED handler onto us here.
         self._dispatch(SIGNAL_CLIENT_CREATED, self)
-        await self.async_event(EVENT_CONNECTED, self)
-        self._dispatch(SIGNAL_CONNECTED, self._device)
-        await self._device.async_request_update()
+        self._conn.start_in_background()
 
     async def disconnect(self) -> None:
-        """Stop the connection and the message pump."""
+        """Stop the connection, any state request and the message pump."""
         if self._discovery_unsub is not None:
             self._discovery_unsub()
             self._discovery_unsub = None
         await self._conn.stop()
-        if self._msg_task:
-            self._msg_task.cancel()
-            try:
-                await self._msg_task
-            except asyncio.CancelledError:
-                pass
-            self._msg_task = None
+        # After the connection: cancelling a state request makes it send one last
+        # command, which fails at once now instead of reopening the transport.
+        for task in (self._connected_task, self._msg_task):
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        self._connected_task = None
+        self._msg_task = None
 
     # ── internals ──────────────────────────────────────────────────────────────
 
@@ -251,11 +257,22 @@ class OppoController:
         self._dispatch(SIGNAL_DISCONNECTED)
         self._hass.loop.create_task(self.async_event(EVENT_DISCONNECTED, self))
 
-    def _on_restored(self) -> None:
+    def _on_connected(self) -> None:
+        """Handle the first connection and every reconnection."""
+        if self._connected_task:
+            self._connected_task.cancel()
+        self._connected_task = self._hass.loop.create_task(self._async_connected())
+
+    async def _async_connected(self) -> None:
+        """Announce the connection, then pull a full state snapshot."""
+        await self.async_event(EVENT_CONNECTED, self)
         self._dispatch(SIGNAL_CONNECTED, self._device)
-        self._hass.loop.create_task(self.async_event(EVENT_CONNECTED, self))
-        # The device only pushes on change, so re-pull a full snapshot.
-        self._hass.loop.create_task(self._device.async_request_update())
+        try:
+            # The device only pushes on change, so it has to be asked.
+            await self._device.async_request_update()
+        except OSError as err:  # includes TimeoutError
+            # Dropped or stopped partway; the next connection asks again.
+            _LOGGER.debug("State request interrupted: %r", err)
 
     def _dispatch(self, signal: str, *args) -> None:
         async_dispatcher_send(

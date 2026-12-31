@@ -119,7 +119,7 @@ responses `@OK`/`@ER …\r`, verbose pushes `U** …`.
 ```mermaid
 stateDiagram-v2
     [*] --> Connecting
-    Connecting --> Listening: transport opened
+    Connecting --> Listening: transport opened (fires on_connection_restored)
     Connecting --> Reconnecting: open failed
     Listening --> Dispatching: line received
     Dispatching --> Listening
@@ -135,6 +135,10 @@ stateDiagram-v2
 
 - **`connect()`** — `serialx.open_serial_connection`, guarded by a connect-lock so
   a lazy reconnect in `send()` can't race the supervisor.
+- **`start_in_background()`** — what the controller uses. The supervisor owns the
+  first connection too, so a player that's off at startup gets the same retries
+  as one that drops later, and setup never waits on it. `start()` connects once
+  and raises on failure, which is what the config flow's probe wants.
 - **`_supervise()` → `_listen()` → `_reconnect()`** — the single reconnect loop.
   `_listen` reads lines and dispatches; on drop it fires `on_connection_lost`,
   reconnects, then fires `on_connection_restored` so entities re-query (the

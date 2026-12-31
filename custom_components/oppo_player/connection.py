@@ -71,8 +71,10 @@ class OppoConnection:
     ) -> None:
         """Wire the message / connection handlers after construction.
 
-        on_connection_restored fires after the listener reconnects following a
-        drop, so callers can re-query state (the device only pushes on change).
+        on_connection_restored fires each time the supervisor opens a
+        connection: after a drop, and for the first one when started with
+        start_in_background(). Callers use it to query state (the device only
+        pushes on change).
         """
         self._on_message = on_message
         if on_connection_lost is not None:
@@ -90,6 +92,10 @@ class OppoConnection:
         # scheme. The lock serializes a lazy reconnect in send() against the
         # supervisor so only one transport is ever opened.
         async with self._connect_lock:
+            if not self._running:
+                # A command still in progress at stop() must not reopen the
+                # transport behind it.
+                raise ConnectionError(f"Connection to {self.url} is stopped")
             if self.connected:
                 return
             self._reader, self._writer = await asyncio.wait_for(
@@ -99,10 +105,25 @@ class OppoConnection:
             _LOGGER.debug("Connected to %s", self.url)
 
     async def start(self) -> None:
-        """Connect and begin listening for pushed messages."""
+        """Connect and begin listening for pushed messages.
+
+        Raises if the player can't be reached, which is what the config flow's
+        probe needs. Use start_in_background() to keep trying instead.
+        """
         self._running = True
         await self.connect()
-        self._listen_task = asyncio.create_task(self._supervise())
+        self._create_tasks(connected=True)
+
+    def start_in_background(self) -> None:
+        """Begin connecting without waiting, retrying until it works or stop().
+
+        on_connection_restored fires once the player answers.
+        """
+        self._running = True
+        self._create_tasks(connected=False)
+
+    def _create_tasks(self, *, connected: bool) -> None:
+        self._listen_task = asyncio.create_task(self._supervise(connected=connected))
         self._query_task = asyncio.create_task(self._drain_queries())
 
     async def stop(self) -> None:
@@ -192,15 +213,15 @@ class OppoConnection:
                 self._query_queue.task_done()
             await asyncio.sleep(QUERY_INTERVAL)
 
-    async def _supervise(self) -> None:
-        """Run the read loop, reconnecting after drops until stopped."""
+    async def _supervise(self, *, connected: bool) -> None:
+        """Run the read loop, (re)connecting as needed until stopped."""
         while self._running:
+            if not connected:
+                await self._reconnect()
+                if self._running and self._on_connection_restored:
+                    self._on_connection_restored()
             await self._listen()  # returns on disconnect (fires on_connection_lost)
-            if not self._running:
-                break
-            await self._reconnect()
-            if self._running and self._on_connection_restored:
-                self._on_connection_restored()
+            connected = False
 
     async def _reconnect(self) -> None:
         """Retry connect() every RECONNECT_DELAY until it succeeds or we stop."""
@@ -210,18 +231,24 @@ class OppoConnection:
             self._writer.close()
             self._writer = None
             self._reader = None
+        # A player that's switched off can stay unreachable for days, so only the
+        # first failure is a warning.
+        level = logging.WARNING
         while self._running:
             try:
                 await self.connect()
-                _LOGGER.info("Reconnected to %s", self.url)
+                _LOGGER.info("Connected to %s", self.url)
                 return
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Reconnect to %s failed: %s; retrying in %ds",
+                # %r because a TimeoutError has no message of its own.
+                _LOGGER.log(
+                    level,
+                    "Can't connect to %s: %r; retrying every %ds",
                     self.url, err, RECONNECT_DELAY,
                 )
+                level = logging.DEBUG
                 await asyncio.sleep(RECONNECT_DELAY)
 
     async def _listen(self) -> None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -57,8 +58,13 @@ class FakeTransport:
     def __init__(self):
         self.pairs: list[tuple[FakeReader, FakeWriter]] = []
         self.connect_count = 0
+        self.refusals = 0  # refuse this many attempts before accepting
+        self.attempts = 0
 
     async def open(self, url=None, baudrate=None):
+        self.attempts += 1
+        if self.attempts <= self.refusals:
+            raise ConnectionRefusedError(61, "Connection refused")
         self.connect_count += 1
         pair = (FakeReader(), FakeWriter())
         self.pairs.append(pair)
@@ -179,3 +185,88 @@ async def test_stop_cancels_tasks(transport):
     assert conn._listen_task.done()
     assert conn._query_task.done()
     assert not conn.connected
+
+
+async def test_start_raises_when_refused(transport):
+    """The config flow's probe needs the error, not a retry loop."""
+    transport.refusals = 1
+    conn = OppoConnection(MOCK_URL)
+    with _patch(transport):
+        with pytest.raises(ConnectionRefusedError):
+            await conn.start()
+        await conn.stop()
+    assert transport.attempts == 1
+
+
+async def test_background_start_retries_until_connected(transport, caplog):
+    transport.refusals = 3
+    got: list[str] = []
+    connected = asyncio.Event()
+    lost = asyncio.Event()
+    conn = OppoConnection(MOCK_URL)
+    conn.set_handlers(
+        got.append,
+        on_connection_lost=lost.set,
+        on_connection_restored=connected.set,
+    )
+    caplog.set_level(logging.DEBUG)
+    with (
+        patch("custom_components.oppo_player.connection.RECONNECT_DELAY", 0),
+        _patch(transport),
+    ):
+        conn.start_in_background()
+        await asyncio.wait_for(connected.wait(), 1)
+        assert transport.attempts == 4
+        assert conn.connected
+        assert not lost.is_set()  # never had a connection to lose
+        transport.reader.feed_line("@OK ON")
+        await _wait_for(lambda: got == ["@OK ON"])
+        await conn.stop()
+
+    # A switched-off player gets one warning, not one per attempt.
+    failures = [r for r in caplog.records if "Can't connect" in r.message]
+    assert [r.levelno for r in failures] == [logging.WARNING, logging.DEBUG, logging.DEBUG]
+
+
+async def test_stop_while_waiting_to_retry(transport):
+    transport.refusals = 1000
+    conn = OppoConnection(MOCK_URL)
+    with _patch(transport):  # real RECONNECT_DELAY: stop() has to interrupt it
+        conn.start_in_background()
+        await _wait_for(lambda: transport.attempts == 1)
+        async with asyncio.timeout(1):
+            await conn.stop()
+    assert conn._listen_task.done()
+    assert conn._query_task.done()
+    assert transport.attempts == 1
+
+
+async def test_stop_during_a_hanging_attempt():
+    """An unreachable host usually hangs until the timeout, not refuses."""
+    attempting = asyncio.Event()
+
+    async def hang(url=None, baudrate=None):
+        attempting.set()
+        await asyncio.Event().wait()
+
+    conn = OppoConnection(MOCK_URL)
+    with patch(
+        "custom_components.oppo_player.connection.serialx.open_serial_connection",
+        side_effect=hang,
+    ):
+        conn.start_in_background()
+        await asyncio.wait_for(attempting.wait(), 1)
+        async with asyncio.timeout(1):
+            await conn.stop()
+    assert conn._listen_task.done()
+    assert not conn.connected
+
+
+async def test_send_after_stop_does_not_reopen(transport):
+    conn = OppoConnection(MOCK_URL)
+    with _patch(transport):
+        await conn.start()
+        await conn.stop()
+        with pytest.raises(ConnectionError):
+            await conn.send("#PLA")
+    assert transport.connect_count == 1
